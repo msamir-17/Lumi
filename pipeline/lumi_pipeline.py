@@ -1,6 +1,7 @@
 import enum
 import time
 from typing import Optional
+import threading
 
 from audio.wake_word_listener import WakeWordListener
 from audio.vad_capture import capture_speech_vad
@@ -31,6 +32,8 @@ class PipelineState(enum.Enum):
 class LumiPipeline:
     def __init__(self):
         self.state = PipelineState.IDLE
+        self.listening_enabled = threading.Event()
+        self.listening_enabled.set()  # Listening enabled by default on start
         self.wake_listener = WakeWordListener(model_name="alexa", threshold=0.5)
         self.stt = SpeechToTextEngine(model_size="small", compute_type="int8")
         self.tts = TextToSpeechEngine()
@@ -41,6 +44,11 @@ class LumiPipeline:
 
         while True:
             try:
+                if not self.listening_enabled.is_set():
+                    time.sleep(0.3)
+                    continue
+
+
                 # State 1: IDLE
                 self.state = PipelineState.IDLE
                 detected = self.wake_listener.listen_for_wake_word()
