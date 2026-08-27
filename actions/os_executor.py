@@ -10,6 +10,7 @@ from core.lumi_schema import LumiIntent, IntentType
 from security.sacl import resolve_and_verify_path, bounded_file_search
 from security.audit_log import append_audit_entry
 from actions.media_control import send_media_key
+from actions.youtube_helper import build_youtube_url
 
 
 def _build_youtube_search_url(query: str) -> str:
@@ -169,9 +170,14 @@ def execute_intent(intent: LumiIntent) -> str:
         # 8. Search YouTube
         elif intent_val == "search_youtube":
             search_text = (intent.query or intent.target or "trending music").strip()
-            url = _build_youtube_search_url(search_text)
+            url, is_direct_video = build_youtube_url(search_text)
             webbrowser.open(url)
-            msg = f"Searching YouTube for {search_text}."
+
+            if is_direct_video:
+                msg = f"Playing {search_text} on YouTube."
+            else:
+                msg = f"Opened YouTube search results for {search_text} — pick a video to play."
+
             append_audit_entry(raw_dict, True, "executed", msg)
             return msg
 
