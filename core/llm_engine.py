@@ -9,6 +9,7 @@ import re
 from core.lumi_schema import LumiIntent, IntentType
 from config.lumi_config import ALLOWED_MEDIA_ACTIONS
 from core.system_prompt import LUMI_SYSTEM_PROMPT
+from core.fast_path_router import fast_path_router
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
 MODEL_NAME = "llama3.2:3b"
