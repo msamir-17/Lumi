@@ -52,16 +52,21 @@ class LumiIntent(BaseModel):
         
         normalized = v.lower().strip()
         synonym_map = {
-            'play_music': 'search_youtube',
-            'play_song': 'search_youtube',
-            'youtube_search': 'search_youtube',
-            'find_file': 'search_file',
-            'search_document': 'search_file',
-            'make_file': 'create_file',
-            'new_file': 'create_file',
-            'make_folder': 'create_folder',
-            'new_folder': 'create_folder',
-            'web_search': 'search_web'
+            'play_music': IntentType.SEARCH_YOUTUBE,
+            'play_song': IntentType.SEARCH_YOUTUBE,
+            'youtube_search': IntentType.SEARCH_YOUTUBE,
+            'resume_video': IntentType.MEDIA_CONTROL,
+            'pause_video': IntentType.MEDIA_CONTROL,
+            'resume_song': IntentType.MEDIA_CONTROL,
+            'pause_song': IntentType.MEDIA_CONTROL,
+            'play_again': IntentType.MEDIA_CONTROL,
+            'find_file': IntentType.SEARCH_FILE,
+            'search_document': IntentType.SEARCH_FILE,
+            'make_file': IntentType.CREATE_FILE,
+            'new_file': IntentType.CREATE_FILE,
+            'make_folder': IntentType.CREATE_FOLDER,
+            'new_folder': IntentType.CREATE_FOLDER,
+            'web_search': IntentType.SEARCH_WEB
         }
         return synonym_map.get(normalized, normalized)
 

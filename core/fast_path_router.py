@@ -93,16 +93,22 @@ def fast_path_router(transcript: str) -> Optional[LumiIntent]:
         if match:
             return LumiIntent(intent=IntentType.SEARCH_WEB, query=match.group(1).strip(), confidence=1.0)
 
-    # 4. Media Control Fast-Path
-    if lower in ("pause", "pause music", "pause song", "stop music", "resume", "unpause", "play music"):
-        return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="play_pause", confidence=1.0)
-    if lower in ("volume up", "increase volume", "louder"):
+
+# 4. Media Control Fast-Path (Catch-all for pause/resume/volume phrases)
+    if any(k in lower for k in ("pause", "resume", "unpause", "stop the song", "stop song", "play again", "continue the song", "continue song")):
+        # If it doesn't mention a specific new artist/song to search
+        if not any(k in lower for k in ("on youtube", "search")):
+            return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="play_pause", confidence=1.0)
+        elif "resume" in lower or "pause" in lower or "unpause" in lower:
+            return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="play_pause", confidence=1.0)
+
+    if "volume up" in lower or "louder" in lower or "increase volume" in lower:
         return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="volume_up", confidence=1.0)
-    if lower in ("volume down", "decrease volume", "quieter"):
+    if "volume down" in lower or "quieter" in lower or "decrease volume" in lower:
         return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="volume_down", confidence=1.0)
-    if lower in ("mute", "silence", "unmute"):
+    if "mute" in lower or "silence" in lower:
         return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="mute", confidence=1.0)
-    if lower in ("next song", "skip track", "next track"):
+    if "next song" in lower or "skip track" in lower or "next track" in lower:
         return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="next_track", confidence=1.0)
 
     return None
