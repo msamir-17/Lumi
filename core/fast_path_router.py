@@ -50,30 +50,93 @@ def try_fast_path_file_search(transcript: str) -> Optional[LumiIntent]:
     )
 
 
+APP_SYNONYMS = {
+    "vs code": "vscode",
+    "vscode": "vscode",
+    "visual studio code": "vscode",
+    "code": "vscode",
+    "chrome": "chrome",
+    "google chrome": "chrome",
+    "explorer": "explorer",
+    "file explorer": "explorer",
+    "file manager": "explorer",
+    "notepad": "notepad",
+    "calculator": "calculator",
+    "calc": "calculator",
+    "task manager": "taskmanager",
+    "taskmanager": "taskmanager",
+}
+
+
+def _strip_polite_wrappers(text: str) -> str:
+    """Normalizes polite speech wrappers and trailing punctuation for deterministic matching."""
+    cleaned = re.sub(r"[?!.,]+$", "", text.strip()).strip()
+    cleaned = re.sub(
+        r"^(?:hey\s+lumi|lumi|please|can\s+you|could\s+you|would\s+you|kindly)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    cleaned = re.sub(r"\s+please$", "", cleaned, flags=re.IGNORECASE).strip()
+    return cleaned
+
+
+def try_fast_path_app_control(transcript: str) -> Optional[LumiIntent]:
+    """
+    Deterministic pre-LLM routing for open_app / close_app on whitelisted apps.
+    Handles polite phrasing like 'Can you open the VS Code?' without LLM misrouting.
+    """
+    cleaned = _strip_polite_wrappers(transcript)
+    match = re.match(r"^(open|launch|start|close|quit|exit)\s+(?:the\s+)?(.+?)(?:\s+app)?$", cleaned, flags=re.IGNORECASE)
+    if not match:
+        return None
+
+    verb = match.group(1).lower()
+    raw_target = re.sub(r"\s+", " ", match.group(2).strip().lower())
+    canonical_app = APP_SYNONYMS.get(raw_target)
+    if not canonical_app:
+        return None
+
+    intent_type = IntentType.CLOSE_APP if verb in ("close", "quit", "exit") else IntentType.OPEN_APP
+    return LumiIntent(intent=intent_type, target=canonical_app, confidence=1.0, requires_confirmation=False)
+
+
 def fast_path_router(transcript: str) -> Optional[LumiIntent]:
     """
     Master deterministic pre-LLM router.
     Evaluates:
-    1. File search patterns ("find X in Downloads")
-    2. YouTube video/song patterns ("play X on YouTube")
-    3. Google web search patterns ("search google for X")
-    4. Media keys ("pause music", "volume up")
+    1. App open/close patterns ("Can you open the VS Code?")
+    2. File search patterns ("find X in Downloads")
+    3. YouTube video/song patterns ("play X on YouTube")
+    4. Google web search patterns ("search google for X")
+    5. Media keys ("pause music", "volume up")
     """
-    clean = transcript.strip()
+    clean = _strip_polite_wrappers(transcript)
     lower = clean.lower()
 
-    # 1. File Search Fast-Path
+    # 1. App Control Fast-Path
+    app_intent = try_fast_path_app_control(transcript)
+    if app_intent is not None:
+        return app_intent
+
+    # 1b. Direct Website Open Fast-Path ("open youtube", "open yt", "open google")
+    if lower in ("open youtube", "open yt", "launch youtube", "open chrome and search for youtube"):
+        return LumiIntent(intent=IntentType.OPEN_URL, query="https://www.youtube.com", confidence=1.0)
+    if lower in ("open google", "launch google"):
+        return LumiIntent(intent=IntentType.OPEN_URL, query="https://www.google.com", confidence=1.0)
+
+    # 2. File Search Fast-Path
     file_intent = try_fast_path_file_search(clean)
     if file_intent is not None:
         return file_intent
 
     # 2. YouTube Fast-Path
     yt_patterns = [
-        r"^search\s+(?:for\s+)?(.+?)\s+on\s+youtube$",
-        r"^search\s+youtube\s+for\s+(.+)$",
-        r"^play\s+(.+?)\s+on\s+youtube$",
+        r"^search\s+(?:for\s+)?(.+?)\s+on\s+(?:youtube|yt)$",
+        r"^search\s+(?:youtube|yt)\s+(?:for\s+)?(.+)$",
+        r"^play\s+(.+?)\s+on\s+(?:youtube|yt)$",
         r"^play\s+(.+)$",
-        r"^youtube\s+(.+)$",
+        r"^(?:youtube|yt)\s+(.+)$",
     ]
     for pattern in yt_patterns:
         match = re.match(pattern, clean, flags=re.IGNORECASE)

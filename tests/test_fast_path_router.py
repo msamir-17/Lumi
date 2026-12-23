@@ -31,3 +31,38 @@ def test_fast_path_media():
     assert intent is not None
     assert intent.intent == IntentType.MEDIA_CONTROL
     assert intent.media_action == "play_pause"
+
+def test_fast_path_open_vscode_polite():
+    intent = fast_path_router("Can you open the VS Code?")
+    assert intent is not None
+    assert intent.intent == IntentType.OPEN_APP
+    assert intent.target == "vscode"
+
+def test_fast_path_close_vscode_polite():
+    intent = fast_path_router("Can you close the VS Code?")
+    assert intent is not None
+    assert intent.intent == IntentType.CLOSE_APP
+    assert intent.target == "vscode"
+
+def test_fast_path_open_explorer():
+    intent = fast_path_router("open file explorer")
+    assert intent is not None
+    assert intent.intent == IntentType.OPEN_APP
+    assert intent.target == "explorer"
+
+def test_fast_path_youtube_yt_shorthand():
+    intent = fast_path_router("search yt arijit singh")
+    assert intent is not None
+    assert intent.intent == IntentType.SEARCH_YOUTUBE
+    assert intent.query == "arijit singh"
+
+    intent2 = fast_path_router("search lofi beats on yt")
+    assert intent2 is not None
+    assert intent2.intent == IntentType.SEARCH_YOUTUBE
+    assert intent2.query == "lofi beats"
+
+def test_fast_path_open_youtube():
+    intent = fast_path_router("Open YouTube")
+    assert intent is not None
+    assert intent.intent == IntentType.OPEN_URL
+    assert intent.query == "https://www.youtube.com"

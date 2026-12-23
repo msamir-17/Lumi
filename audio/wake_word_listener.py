@@ -16,7 +16,7 @@ class WakeWordListener:
         self.threshold = threshold
         self.detected = False
 
-    def listen_for_wake_word(self) -> bool:
+    def listen_for_wake_word(self, listening_enabled=None) -> bool:
         self.detected = False
         print(f"\n[WakeWord] Listening for wake word ('{self.model_name}')...")
 
@@ -42,6 +42,8 @@ class WakeWordListener:
             with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype='float32',
                                  blocksize=CHUNK_SIZE, callback=audio_callback):
                 while not self.detected:
+                    if listening_enabled is not None and not listening_enabled.is_set():
+                        return False
                     sd.sleep(100)
         except Exception as e:
             # Catch stream terminations safely

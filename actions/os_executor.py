@@ -11,6 +11,7 @@ from security.sacl import resolve_and_verify_path, bounded_file_search
 from security.audit_log import append_audit_entry
 from actions.media_control import send_media_key
 from actions.youtube_helper import build_youtube_url
+from actions.browser_control import open_url_in_existing_chrome_tab
 
 
 def _build_youtube_search_url(query: str) -> str:
@@ -171,7 +172,7 @@ def execute_intent(intent: LumiIntent) -> str:
         elif intent_val == "search_youtube":
             search_text = (intent.query or intent.target or "trending music").strip()
             url, is_direct_video = build_youtube_url(search_text)
-            webbrowser.open(url)
+            open_url_in_existing_chrome_tab(url, prefer_youtube=True)
 
             if is_direct_video:
                 msg = f"Playing {search_text} on YouTube."
@@ -185,10 +186,10 @@ def execute_intent(intent: LumiIntent) -> str:
         elif intent_val in ("search_web", "open_url"):
             query_str = (intent.query or intent.target or "news").strip()
             if query_str.startswith("http://") or query_str.startswith("https://"):
-                webbrowser.open(query_str)
+                open_url_in_existing_chrome_tab(query_str)
             else:
                 url = _build_google_search_url(query_str)
-                webbrowser.open(url)
+                open_url_in_existing_chrome_tab(url)
             msg = f"Searching web for {query_str}."
             append_audit_entry(raw_dict, True, "executed", msg)
             return msg

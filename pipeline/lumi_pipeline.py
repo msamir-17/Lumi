@@ -1,7 +1,10 @@
 import enum
+import os
+import subprocess
 import time
 from typing import Optional
 import threading
+import requests
 
 from audio.wake_word_listener import WakeWordListener
 from audio.vad_capture import capture_speech_vad
@@ -30,13 +33,92 @@ class PipelineState(enum.Enum):
     SPEAKING = "SPEAKING"
 
 class LumiPipeline:
-    def __init__(self):
+    def __init__(self, on_state_change=None):
         self.state = PipelineState.IDLE
+        self.on_state_change = on_state_change
         self.listening_enabled = threading.Event()
         self.listening_enabled.set()  # Listening enabled by default on start
+        self._ensure_ollama_running()
         self.wake_listener = WakeWordListener(model_name="alexa", threshold=0.5)
         self.stt = SpeechToTextEngine(model_size="small", compute_type="int8")
         self.tts = TextToSpeechEngine()
+
+    def _ensure_ollama_running(self):
+        """Checks if Ollama is reachable; if not, attempts to start it in the background."""
+        try:
+            requests.get("http://localhost:11434/api/tags", timeout=1.5)
+            return
+        except Exception:
+            pass
+
+        ollama_exe = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
+        if os.path.exists(ollama_exe):
+            print("[LLM Engine] Ollama was not running. Starting Ollama server in background...")
+            try:
+                subprocess.Popen(
+                    [ollama_exe, "serve"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                for _ in range(10):
+                    time.sleep(0.5)
+                    try:
+                        requests.get("http://localhost:11434/api/tags", timeout=1.0)
+                        print("[LLM Engine] Ollama server started successfully!")
+                        return
+                    except Exception:
+                        continue
+            except Exception as e:
+                print(f"[LLM Engine] Failed to auto-start Ollama: {e}")
+
+        print("[LLM Engine] ⚠️ WARNING: Ollama is NOT running at localhost:11434. Start Ollama before speaking complex commands.")
+
+    def _set_state(self, new_state: PipelineState):
+        self.state = new_state
+        if self.on_state_change:
+            self.on_state_change(new_state.value)
+
+    def _capture_and_transcribe_with_retry(self, max_attempts: int = 2) -> str:
+        """
+        Captures speech and transcribes it. If silence or an empty/hallucinated
+        transcript is detected, prompts the user and re-listens once without
+        requiring the wake word again.
+        """
+        for attempt in range(1, max_attempts + 1):
+            if not self.listening_enabled.is_set():
+                return ""
+
+            self._set_state(PipelineState.LISTENING)
+            audio_data = capture_speech_vad(silence_duration_ms=800, max_timeout_s=8.0)
+
+            if not self.listening_enabled.is_set():
+                return ""
+
+            if audio_data.size == 0:
+                if attempt < max_attempts:
+                    self.tts.speak("I didn't hear anything. Please say it again.")
+                    time.sleep(0.3)
+                    continue
+                self.tts.speak("I didn't hear anything.")
+                time.sleep(0.4)
+                return ""
+
+            self._set_state(PipelineState.TRANSCRIBING)
+            transcript = self.stt.transcribe(audio_data)
+            cleaned_text = transcript.strip().lower()
+
+            if not cleaned_text or len(cleaned_text) < 3 or cleaned_text in HALLUCINATION_STOPLIST:
+                print(f"[Pipeline] Ignored empty or hallucinated transcript: '{transcript}'")
+                if attempt < max_attempts:
+                    self.tts.speak("I didn't catch that. Please say it again.")
+                    time.sleep(0.3)
+                    continue
+                time.sleep(0.3)
+                return ""
+
+            return transcript
+        return ""
 
     def run_voice_loop(self):
         self.tts.speak("LUMI voice pipeline online and ready.")
@@ -45,44 +127,33 @@ class LumiPipeline:
         while True:
             try:
                 if not self.listening_enabled.is_set():
+                    if self.on_state_change:
+                        self.on_state_change("PAUSED")
                     time.sleep(0.3)
                     continue
 
 
                 # State 1: IDLE
-                self.state = PipelineState.IDLE
-                detected = self.wake_listener.listen_for_wake_word()
+                self._set_state(PipelineState.IDLE)
+                detected = self.wake_listener.listen_for_wake_word(
+                    listening_enabled=self.listening_enabled
+                )
 
                 if not detected:
                     continue
 
                 # State 2: WAKE_DETECTED
-                self.state = PipelineState.WAKE_DETECTED
+                self._set_state(PipelineState.WAKE_DETECTED)
                 self.tts.speak("Yes?")
                 time.sleep(0.4)
 
-                # State 3: LISTENING
-                self.state = PipelineState.LISTENING
-                audio_data = capture_speech_vad(silence_duration_ms=800, max_timeout_s=8.0)
-
-                if audio_data.size == 0:
-                    self.tts.speak("I didn't hear anything.")
-                    time.sleep(0.4)
-                    continue
-
-                # State 4: TRANSCRIBING
-                self.state = PipelineState.TRANSCRIBING
-                transcript = self.stt.transcribe(audio_data)
-
-                # Defense Layer: Hallucination Stoplist & Short Text Filter
-                cleaned_text = transcript.strip().lower()
-                if not cleaned_text or len(cleaned_text) < 3 or cleaned_text in HALLUCINATION_STOPLIST:
-                    print(f"[Pipeline] Ignored empty or hallucinated transcript: '{transcript}'")
-                    time.sleep(0.3)
+                # States 3–4: LISTENING & TRANSCRIBING (with automatic re-ask on unclear speech)
+                transcript = self._capture_and_transcribe_with_retry(max_attempts=2)
+                if not transcript:
                     continue
 
                 # State 5: THINKING
-                self.state = PipelineState.THINKING
+                self._set_state(PipelineState.THINKING)
                 print(f"[Pipeline State] THINKING — Processing transcript: '{transcript}'")
                 intent = get_validated_intent(transcript)
 
@@ -92,7 +163,7 @@ class LumiPipeline:
                     intent = LumiIntent(intent=IntentType.UNKNOWN, confidence=intent.confidence)
 
                 # State 6: VALIDATING
-                self.state = PipelineState.VALIDATING
+                self._set_state(PipelineState.VALIDATING)
                 is_authorized, status_code = validate_and_authorize(intent)
 
                 if not is_authorized:
@@ -102,7 +173,7 @@ class LumiPipeline:
 
                 # State 7: CONFIRMING
                 if status_code == "requires_confirmation":
-                    self.state = PipelineState.CONFIRMING
+                    self._set_state(PipelineState.CONFIRMING)
                     target_name = intent.filename or intent.target or intent.alias_path
                     confirm_question = f"You want me to {intent.intent.value} {target_name}. Should I proceed?"
                     self.tts.speak(confirm_question)
@@ -120,12 +191,12 @@ class LumiPipeline:
                         continue
 
                 # State 8: EXECUTING
-                self.state = PipelineState.EXECUTING
+                self._set_state(PipelineState.EXECUTING)
                 print(f"[Pipeline State] EXECUTING — Action: {intent.intent.value}")
                 result_spoken = execute_intent(intent)
 
                 # State 9: SPEAKING
-                self.state = PipelineState.SPEAKING
+                self._set_state(PipelineState.SPEAKING)
                 self.tts.speak(result_spoken)
                 time.sleep(0.5)
 
