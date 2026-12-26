@@ -58,6 +58,31 @@ def test_create_file_leading_dot_rejected():
     assert is_auth is False
     assert "failed security checks" in status
 
+def test_general_answer_authorized():
+    intent = LumiIntent(intent=IntentType.GENERAL_ANSWER, answer="Paris is the capital of France.", confidence=0.95)
+    is_auth, status = validate_and_authorize(intent)
+    assert is_auth is True
+    assert status == "authorized"
+
+def test_system_info_authorized_and_executes():
+    from actions.os_executor import ACTION_REGISTRY, execute_intent
+    intent = LumiIntent(intent=IntentType.SYSTEM_INFO, query="time", confidence=1.0)
+    is_auth, status = validate_and_authorize(intent)
+    assert is_auth is True
+    assert status == "authorized"
+    assert "system_info" in ACTION_REGISTRY
+    result = execute_intent(intent)
+    assert "current time is" in result
+
+def test_write_text_sacl_validation():
+    valid = LumiIntent(intent=IntentType.WRITE_TEXT, text="Hello Professor", confidence=1.0)
+    is_auth, status = validate_and_authorize(valid)
+    assert is_auth is True
+
+    empty = LumiIntent(intent=IntentType.WRITE_TEXT, text="   ", confidence=1.0)
+    is_auth_empty, _ = validate_and_authorize(empty)
+    assert is_auth_empty is False
+
 def test_core_apps_whitelist():
     for app in ["explorer", "notepad", "calculator", "taskmanager"]:
         intent = LumiIntent(intent=IntentType.OPEN_APP, target=app, confidence=1.0)

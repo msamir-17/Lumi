@@ -30,11 +30,17 @@ default_vscode_path = os.path.join(USER_HOME, r"AppData\Local\Programs\Microsoft
 if not os.path.exists(default_vscode_path):
     default_vscode_path = r"C:\Program Files\Microsoft VS Code\Code.exe"
 
+default_word_path = r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"
+if not os.path.exists(default_word_path):
+    default_word_path = r"C:\Program Files (x86)\Microsoft Office\root\Office16\WINWORD.EXE"
+
 # Whitelisted Applications (Full absolute paths to .exe)
 WHITELISTED_APPS = {
     "chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     "vscode": default_vscode_path,
     "code": default_vscode_path,
+    "word": default_word_path,
+    "msword": default_word_path,
     "explorer": r"C:\Windows\explorer.exe",
     "notepad": r"C:\Windows\System32\notepad.exe",
     "calculator": r"C:\Windows\System32\calc.exe",

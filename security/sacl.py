@@ -89,6 +89,20 @@ def validate_and_authorize(intent: LumiIntent) -> Tuple[bool, str]:
         append_audit_entry(raw_dict, False, "blocked", reason)
         return False, reason
 
+    # L0: Conversational / General Q&A & Read-Only System Info
+    if intent.intent in (IntentType.GENERAL_ANSWER, IntentType.SYSTEM_INFO):
+        append_audit_entry(raw_dict, True, "authorized", f"Authorized: {intent.intent.value} (L0).")
+        return True, "authorized"
+
+    if intent.intent == IntentType.WRITE_TEXT:
+        content = (intent.text or intent.answer or "").strip()
+        if not content or len(content) > 4000:
+            reason = "Blocked: write_text requires non-empty text under 4000 characters."
+            append_audit_entry(raw_dict, False, "blocked", reason)
+            return False, reason
+        append_audit_entry(raw_dict, True, "authorized", "Authorized: write_text action.")
+        return True, "authorized"
+
     # App Whitelist
     if intent.intent in (IntentType.OPEN_APP, IntentType.CLOSE_APP):
         if not intent.target or intent.target.lower() not in WHITELISTED_APPS:

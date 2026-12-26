@@ -32,6 +32,9 @@ class IntentType(str, Enum):
     OPEN_URL = 'open_url'
     SEARCH_WEB = 'search_web'
     SEARCH_YOUTUBE = 'search_youtube'
+    GENERAL_ANSWER = 'general_answer'
+    SYSTEM_INFO = 'system_info'
+    WRITE_TEXT = 'write_text'
     UNKNOWN = 'unknown'
 
 class LumiIntent(BaseModel):
@@ -41,6 +44,8 @@ class LumiIntent(BaseModel):
     filename: Optional[str] = None
     query: Optional[str] = None           # <-- ADDED THIS!
     media_action: Optional[str] = None
+    answer: Optional[str] = None
+    text: Optional[str] = None
     confidence: float = 1.0
     requires_confirmation: bool = False
 
@@ -66,7 +71,14 @@ class LumiIntent(BaseModel):
             'new_file': IntentType.CREATE_FILE,
             'make_folder': IntentType.CREATE_FOLDER,
             'new_folder': IntentType.CREATE_FOLDER,
-            'web_search': IntentType.SEARCH_WEB
+            'web_search': IntentType.SEARCH_WEB,
+            'chat': IntentType.GENERAL_ANSWER,
+            'answer': IntentType.GENERAL_ANSWER,
+            'question': IntentType.GENERAL_ANSWER,
+            'check_battery': IntentType.SYSTEM_INFO,
+            'get_time': IntentType.SYSTEM_INFO,
+            'type_text': IntentType.WRITE_TEXT,
+            'write': IntentType.WRITE_TEXT,
         }
         return synonym_map.get(normalized, normalized)
 

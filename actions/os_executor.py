@@ -1,26 +1,27 @@
+from datetime import datetime
 import os
 import subprocess
-import webbrowser
+import time
 import urllib.parse
+import webbrowser
+from typing import Callable, Dict
 import psutil
-from typing import Optional
 
-from config.lumi_config import WHITELISTED_APPS, WHITELISTED_PATH_ALIASES
-from core.lumi_schema import LumiIntent, IntentType
+from config.lumi_config import WHITELISTED_APPS
+from core.lumi_schema import LumiIntent
 from security.sacl import resolve_and_verify_path, bounded_file_search
 from security.audit_log import append_audit_entry
 from actions.media_control import send_media_key
 from actions.youtube_helper import build_youtube_url
 from actions.browser_control import (
+    VK_CONTROL,
+    VK_V,
+    _send_combo,
+    _set_clipboard_text,
     open_url_in_existing_chrome_tab,
     search_chrome_omnibox,
     search_youtube_smart,
 )
-
-
-def _build_youtube_search_url(query: str) -> str:
-    safe_query = urllib.parse.quote_plus(query.strip() if query else "trending")
-    return f"https://www.youtube.com/results?search_query={safe_query}"
 
 
 def _build_google_search_url(query: str) -> str:
@@ -29,9 +30,7 @@ def _build_google_search_url(query: str) -> str:
 
 
 def _execute_open_folder(resolved_path: str) -> str:
-    """
-    Opens folder in Windows File Explorer using list arguments (never shell strings).
-    """
+    """Opens folder in Windows File Explorer using list arguments (never shell strings)."""
     if os.path.exists(resolved_path):
         subprocess.Popen(["explorer.exe", resolved_path])
         return f"Opened {os.path.basename(resolved_path)} in File Explorer."
@@ -57,157 +56,221 @@ def _execute_create_file(resolved_path: str) -> str:
 
 
 def _execute_search_file(alias_path: str, filename: str) -> str:
-    """
-    Searches for a file within alias_path.
-    If found: highlights it in File Explorer.
-    If NOT found (Safe 'Not Found' condition): explicitly informs the user
-    and falls back to web search (with complete audit trail).
-    """
+    """Searches for a file within alias_path; falls back to web search if not found."""
     result = bounded_file_search(alias_path, filename)
-    
     if result is not None:
         subprocess.Popen(["explorer.exe", f"/select,{result}"])
         return f"Found {filename} in {alias_path}, showing it in File Explorer."
 
-    # Explicit Fallback for 'Not Found'
     fallback_url = _build_google_search_url(filename)
     webbrowser.open(fallback_url)
-    
     msg = f"Could not find '{filename}' on your {alias_path} — searching the web instead."
     append_audit_entry({"search_file_fallback": filename, "alias": alias_path}, True, "not_found_fallback", msg)
     return msg
 
 
+def _handle_open_app(intent: LumiIntent, raw_dict: dict) -> str:
+    app_key = (intent.target or "").strip().lower()
+    if app_key not in WHITELISTED_APPS:
+        return f"Application {intent.target} is not in whitelist."
+
+    app_path = WHITELISTED_APPS[app_key]
+    if not os.path.exists(app_path):
+        msg = f"Application {intent.target} not found on disk."
+        append_audit_entry(raw_dict, False, "not_found", msg)
+        return msg
+
+    if app_key == "chrome":
+        subprocess.Popen([app_path, "--profile-directory=Default"])
+    else:
+        subprocess.Popen([app_path])
+
+    msg = f"Opened {intent.target}."
+    append_audit_entry(raw_dict, True, "executed", msg)
+    return msg
+
+
+def _handle_close_app(intent: LumiIntent, raw_dict: dict) -> str:
+    app_key = (intent.target or "").strip().lower()
+    if app_key not in WHITELISTED_APPS:
+        return f"Application {intent.target} is not in whitelist."
+
+    exe_name = os.path.basename(WHITELISTED_APPS[app_key]).lower()
+    terminated = False
+    for proc in psutil.process_iter(["name"]):
+        if proc.info["name"] and proc.info["name"].lower() == exe_name:
+            proc.terminate()
+            terminated = True
+
+    if terminated:
+        msg = f"Closed {intent.target}."
+        append_audit_entry(raw_dict, True, "executed", msg)
+        return msg
+    return f"{intent.target} was not running."
+
+
+def _handle_media_control(intent: LumiIntent, raw_dict: dict) -> str:
+    action = intent.media_action or "play_pause"
+    if send_media_key(action):
+        msg = f"Media command {action.replace('_', ' ')} executed."
+        append_audit_entry(raw_dict, True, "executed", msg)
+        return msg
+    return "Failed to send media key."
+
+
+def _handle_search_file(intent: LumiIntent, raw_dict: dict) -> str:
+    alias = intent.alias_path or "Desktop"
+    fname = intent.filename or intent.target or ""
+    msg = _execute_search_file(alias, fname)
+    append_audit_entry(raw_dict, True, "executed", msg)
+    return msg
+
+
+def _handle_open_file(intent: LumiIntent, raw_dict: dict) -> str:
+    alias = intent.alias_path or "Downloads"
+    target_dir = resolve_and_verify_path(alias)
+    if target_dir:
+        msg = _execute_open_folder(target_dir)
+        append_audit_entry(raw_dict, True, "executed", msg)
+        return msg
+    return f"Could not open {alias}."
+
+
+def _handle_create_file(intent: LumiIntent, raw_dict: dict) -> str:
+    alias = intent.alias_path or "Desktop"
+    fname = intent.filename or "notes.txt"
+    resolved_file = resolve_and_verify_path(alias, fname)
+    if resolved_file:
+        msg = _execute_create_file(resolved_file)
+        append_audit_entry(raw_dict, True, "executed", msg)
+        return msg
+    return "Failed to verify file path authorization."
+
+
+def _handle_create_folder(intent: LumiIntent, raw_dict: dict) -> str:
+    folder_alias = intent.alias_path or "Desktop"
+    folder_name = intent.target or "New_Folder"
+    parent_dir = resolve_and_verify_path(folder_alias)
+    if parent_dir:
+        new_folder_path = os.path.join(parent_dir, folder_name)
+        os.makedirs(new_folder_path, exist_ok=True)
+        msg = f"Created folder {folder_name} in {folder_alias}."
+        append_audit_entry(raw_dict, True, "executed", msg)
+        return msg
+    return "Failed to resolve folder path."
+
+
+def _handle_search_youtube(intent: LumiIntent, raw_dict: dict) -> str:
+    search_text = (intent.query or intent.target or "trending music").strip()
+    url, is_direct_video = build_youtube_url(search_text)
+    mode = search_youtube_smart(search_text, url)
+
+    if mode == "youtube_search_bar":
+        msg = f"Searched for {search_text} in YouTube search bar."
+    elif is_direct_video:
+        msg = f"Playing {search_text} on YouTube."
+    else:
+        msg = f"Opened YouTube search results for {search_text} — pick a video to play."
+
+    append_audit_entry(raw_dict, True, "executed", msg)
+    return msg
+
+
+def _handle_search_web(intent: LumiIntent, raw_dict: dict) -> str:
+    query_str = (intent.query or intent.target or "news").strip()
+    if query_str.startswith("http://") or query_str.startswith("https://"):
+        open_url_in_existing_chrome_tab(query_str)
+        msg = f"Opened {query_str}."
+    else:
+        url = _build_google_search_url(query_str)
+        search_chrome_omnibox(query_str, url)
+        msg = f"Searching web for {query_str}."
+    append_audit_entry(raw_dict, True, "executed", msg)
+    return msg
+
+
+def _handle_general_answer(intent: LumiIntent, raw_dict: dict) -> str:
+    msg = (intent.answer or "I am not sure about that.").strip()
+    append_audit_entry(raw_dict, True, "executed", msg)
+    return msg
+
+
+def _handle_system_info(intent: LumiIntent, raw_dict: dict) -> str:
+    q = (intent.query or intent.target or "status").strip().lower()
+    now = datetime.now()
+
+    if "time" in q:
+        msg = f"The current time is {now.strftime('%I:%M %p')}."
+    elif "date" in q or "day" in q:
+        msg = f"Today is {now.strftime('%A, %B %d, %Y')}."
+    elif "battery" in q:
+        battery = psutil.sensors_battery()
+        if battery is None:
+            msg = "Battery information is not available on this device."
+        else:
+            plug = "plugged in" if battery.power_plugged else "on battery"
+            msg = f"Battery is at {battery.percent:.0f}% and {plug}."
+    elif "ram" in q or "memory" in q:
+        mem = psutil.virtual_memory()
+        free_gb = mem.available / (1024 ** 3)
+        msg = f"RAM usage is {mem.percent:.0f}%, with {free_gb:.1f} GB available."
+    elif "cpu" in q:
+        cpu = psutil.cpu_percent(interval=0.2)
+        msg = f"CPU usage is currently {cpu:.0f}%."
+    else:
+        mem = psutil.virtual_memory()
+        battery = psutil.sensors_battery()
+        bat_part = f" Battery is {battery.percent:.0f}%." if battery else ""
+        msg = f"It is {now.strftime('%I:%M %p')}. RAM usage is {mem.percent:.0f}%.{bat_part}"
+
+    append_audit_entry(raw_dict, True, "executed", msg)
+    return msg
+
+
+def _handle_write_text(intent: LumiIntent, raw_dict: dict) -> str:
+    content = (intent.text or intent.answer or "").strip()
+    if not content:
+        return "No text provided to write."
+
+    if _set_clipboard_text(content):
+        time.sleep(0.05)
+        _send_combo(VK_CONTROL, VK_V)
+        msg = "Typed the text into the active window."
+        append_audit_entry(raw_dict, True, "executed", msg)
+        return msg
+    return "Could not access the clipboard to write text."
+
+
+ActionHandler = Callable[[LumiIntent, dict], str]
+
+ACTION_REGISTRY: Dict[str, ActionHandler] = {
+    "open_app": _handle_open_app,
+    "close_app": _handle_close_app,
+    "media_control": _handle_media_control,
+    "search_file": _handle_search_file,
+    "open_file": _handle_open_file,
+    "create_file": _handle_create_file,
+    "create_folder": _handle_create_folder,
+    "search_youtube": _handle_search_youtube,
+    "search_web": _handle_search_web,
+    "open_url": _handle_search_web,
+    "general_answer": _handle_general_answer,
+    "system_info": _handle_system_info,
+    "write_text": _handle_write_text,
+}
+
+
 def execute_intent(intent: LumiIntent) -> str:
+    """Dispatches a SACL-authorized LumiIntent to its registered handler."""
     intent_val = intent.intent.value if hasattr(intent.intent, "value") else str(intent.intent)
     raw_dict = intent.model_dump()
 
     try:
-        # 1. Open App
-        if intent_val == "open_app":
-            app_key = (intent.target or "").strip().lower()
-            if app_key in WHITELISTED_APPS:
-                app_path = WHITELISTED_APPS[app_key]
-                if not os.path.exists(app_path):
-                    msg = f"Application {intent.target} not found on disk."
-                    append_audit_entry(raw_dict, False, "not_found", msg)
-                    return msg
-
-                if app_key == "chrome":
-                    subprocess.Popen([app_path, "--profile-directory=Default"])
-                else:
-                    subprocess.Popen([app_path])
-
-                msg = f"Opened {intent.target}."
-                append_audit_entry(raw_dict, True, "executed", msg)
-                return msg
-            return f"Application {intent.target} is not in whitelist."
-
-        # 2. Close App
-        elif intent_val == "close_app":
-            app_key = (intent.target or "").strip().lower()
-            if app_key in WHITELISTED_APPS:
-                exe_name = os.path.basename(WHITELISTED_APPS[app_key]).lower()
-                terminated = False
-                for proc in psutil.process_iter(['name']):
-                    if proc.info['name'] and proc.info['name'].lower() == exe_name:
-                        proc.terminate()
-                        terminated = True
-                if terminated:
-                    msg = f"Closed {intent.target}."
-                    append_audit_entry(raw_dict, True, "executed", msg)
-                    return msg
-                return f"{intent.target} was not running."
-            return f"Application {intent.target} is not in whitelist."
-
-        # 3. Media Control (New!)
-        elif intent_val == "media_control":
-            action = intent.media_action or "play_pause"
-            success = send_media_key(action)
-            if success:
-                msg = f"Media command {action.replace('_', ' ')} executed."
-                append_audit_entry(raw_dict, True, "executed", msg)
-                return msg
-            return "Failed to send media key."
-
-        # 4. Search File (New!)
-        elif intent_val == "search_file":
-            alias = intent.alias_path or "Desktop"
-            fname = intent.filename or intent.target or ""
-            msg = _execute_search_file(alias, fname)
-            append_audit_entry(raw_dict, True, "executed", msg)
-            return msg
-
-        # 5. Open Folder
-        elif intent_val == "open_file":
-            alias = intent.alias_path or "Downloads"
-            target_dir = resolve_and_verify_path(alias)
-            if target_dir:
-                msg = _execute_open_folder(target_dir)
-                append_audit_entry(raw_dict, True, "executed", msg)
-                return msg
-            return f"Could not open {alias}."
-
-        # 6. Create File
-        elif intent_val == "create_file":
-            alias = intent.alias_path or "Desktop"
-            fname = intent.filename or "notes.txt"
-            resolved_file = resolve_and_verify_path(alias, fname)
-            if resolved_file:
-                msg = _execute_create_file(resolved_file)
-                append_audit_entry(raw_dict, True, "executed", msg)
-                return msg
-            return "Failed to verify file path authorization."
-
-        # 7. Create Folder
-        elif intent_val == "create_folder":
-            folder_alias = intent.alias_path or "Desktop"
-            folder_name = intent.target or "New_Folder"
-            parent_dir = resolve_and_verify_path(folder_alias)
-            if parent_dir:
-                new_folder_path = os.path.join(parent_dir, folder_name)
-                os.makedirs(new_folder_path, exist_ok=True)
-                msg = f"Created folder {folder_name} in {folder_alias}."
-                append_audit_entry(raw_dict, True, "executed", msg)
-                return msg
-            return "Failed to resolve folder path."
-
-        # 8. Search YouTube
-        elif intent_val == "search_youtube":
-            search_text = (intent.query or intent.target or "trending music").strip()
-            url, is_direct_video = build_youtube_url(search_text)
-            mode = search_youtube_smart(search_text, url)
-
-            if mode == "youtube_search_bar":
-                msg = f"Searched for {search_text} in YouTube search bar."
-            elif is_direct_video:
-                msg = f"Playing {search_text} on YouTube."
-            else:
-                msg = f"Opened YouTube search results for {search_text} — pick a video to play."
-
-            append_audit_entry(raw_dict, True, "executed", msg)
-            return msg
-
-        # 9. Search Web
-        elif intent_val in ("search_web", "open_url"):
-            query_str = (intent.query or intent.target or "news").strip()
-            if query_str.startswith("http://") or query_str.startswith("https://"):
-                open_url_in_existing_chrome_tab(query_str)
-                msg = f"Opened {query_str}."
-            else:
-                url = _build_google_search_url(query_str)
-                search_chrome_omnibox(query_str, url)
-                msg = f"Searching web for {query_str}."
-            append_audit_entry(raw_dict, True, "executed", msg)
-            return msg
-
-        return "Command was not recognized or permitted."
-
+        handler = ACTION_REGISTRY.get(intent_val)
+        if handler is None:
+            return "Command was not recognized or permitted."
+        return handler(intent, raw_dict)
     except Exception as e:
         error_msg = f"Execution error: {str(e)}"
         append_audit_entry(raw_dict, False, "execution_error", error_msg)
         return f"Error executing command: {str(e)}"
-
-# NEXT STEP IS TO IMPLEMENT THE OTHERS FEATURES LIKE PLAY PAUSE SEARCH ON YT ETC 
-    
-# This file receives SACL-authorized intents and maps them to real Windows actions using subprocess, os, psutil, and webbrowser.

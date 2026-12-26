@@ -40,13 +40,14 @@ def get_validated_intent(user_text: str, max_retries: int = 2) -> LumiIntent:
             "format": "json",
             "stream": False,
             "options": {
-                "num_ctx": 2048,
+                "num_ctx": 1024,
+                "num_thread": 4,
                 "temperature": 0.1
             }
         }
 
         try:
-            response = requests.post(OLLAMA_URL, json=payload, timeout=20)
+            response = requests.post(OLLAMA_URL, json=payload, timeout=30)
             response.raise_for_status()
             
             raw_text = response.json().get("message", {}).get("content", "").strip()
