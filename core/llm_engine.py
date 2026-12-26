@@ -16,21 +16,33 @@ OLLAMA_URL = "http://localhost:11434/api/chat"
 MODEL_NAME = "llama3.2:1b"
 
 
-def get_validated_intent(user_text: str, max_retries: int = 2) -> LumiIntent:
+def get_validated_intent(user_text: str, max_retries: int = 2, memory=None) -> LumiIntent:
     """
     Sends user text to Llama, validates output with LumiIntent schema.
     If validation fails, re-prompts once with the error message.
     """
+    # Check deterministic pronoun/context resolution first
+    if memory is not None:
+        ctx_intent = memory.resolve_contextual_command(user_text)
+        if ctx_intent:
+            print(f"[Memory Context] Resolved follow-up intent: {ctx_intent.intent.value}")
+            return ctx_intent
 
-        # Check deterministic fast-path pre-router first
+    # Check deterministic fast-path pre-router
     fast_intent = fast_path_router(user_text)
     if fast_intent:
         print(f"[Fast-Path Router] Matched deterministic intent: {fast_intent.intent.value}")
         return fast_intent
-    
+
+    user_content = user_text
+    if memory is not None:
+        hint = memory.get_context_hint()
+        if hint:
+            user_content = f"{user_text}\n[Context: {hint}]"
+
     messages = [
         {"role": "system", "content": LUMI_SYSTEM_PROMPT},
-        {"role": "user", "content": user_text}
+        {"role": "user", "content": user_content}
     ]
 
     for attempt in range(max_retries):

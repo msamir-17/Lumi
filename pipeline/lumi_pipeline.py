@@ -11,6 +11,7 @@ from audio.vad_capture import capture_speech_vad
 from audio.stt_engine import SpeechToTextEngine
 from core.llm_engine import get_validated_intent
 from core.lumi_schema import LumiIntent, IntentType
+from core.memory import SessionMemory
 from security.sacl import validate_and_authorize
 from actions.os_executor import execute_intent
 from actions.tts_engine import TextToSpeechEngine
@@ -39,6 +40,7 @@ class LumiPipeline:
         self.listening_enabled = threading.Event()
         self.listening_enabled.set()  # Listening enabled by default on start
         self._ensure_ollama_running()
+        self.memory = SessionMemory()
         self.wake_listener = WakeWordListener(model_name="alexa", threshold=0.5)
         self.stt = SpeechToTextEngine(model_size="small", compute_type="int8")
         self.tts = TextToSpeechEngine()
@@ -155,7 +157,7 @@ class LumiPipeline:
                 # State 5: THINKING
                 self._set_state(PipelineState.THINKING)
                 print(f"[Pipeline State] THINKING — Processing transcript: '{transcript}'")
-                intent = get_validated_intent(transcript)
+                intent = get_validated_intent(transcript, memory=self.memory)
 
                 # Defense Layer: LLM Confidence Gate
                 if intent.confidence < 0.6:
@@ -194,6 +196,7 @@ class LumiPipeline:
                 self._set_state(PipelineState.EXECUTING)
                 print(f"[Pipeline State] EXECUTING — Action: {intent.intent.value}")
                 result_spoken = execute_intent(intent)
+                self.memory.record_turn(transcript, intent, result_spoken)
 
                 # State 9: SPEAKING
                 self._set_state(PipelineState.SPEAKING)
