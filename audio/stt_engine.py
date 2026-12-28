@@ -8,7 +8,16 @@ class SpeechToTextEngine:
     """
     def __init__(self, model_size: str = "small", compute_type: str = "int8"):
         print(f"[STT Engine] Loading Faster-Whisper model ('{model_size}', compute_type='{compute_type}')...")
-        self.model = WhisperModel(model_size, device="cpu", compute_type=compute_type, cpu_threads=4)
+        try:
+            self.model = WhisperModel(
+                model_size,
+                device="cpu",
+                compute_type=compute_type,
+                cpu_threads=4,
+                local_files_only=True,
+            )
+        except Exception:
+            self.model = WhisperModel(model_size, device="cpu", compute_type=compute_type, cpu_threads=4)
         print("[STT Engine] Faster-Whisper model loaded successfully!")
 
     def transcribe(self, audio_data: np.ndarray) -> str:

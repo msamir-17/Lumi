@@ -142,7 +142,10 @@ def fast_path_router(transcript: str) -> Optional[LumiIntent]:
         match = re.match(pattern, clean, flags=re.IGNORECASE)
         if match:
             query = match.group(1).strip()
-            if query and query.lower() not in ("music", "song", "audio"):
+            generic_media = {"music", "song", "a song", "the song", "some song", "some music", "audio", "track"}
+            if query.lower() in generic_media:
+                return LumiIntent(intent=IntentType.MEDIA_CONTROL, media_action="play_pause", confidence=1.0)
+            if query:
                 return LumiIntent(intent=IntentType.SEARCH_YOUTUBE, query=query, confidence=1.0)
 
     # 3. Web Search Fast-Path

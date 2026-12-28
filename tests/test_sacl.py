@@ -83,6 +83,14 @@ def test_write_text_sacl_validation():
     is_auth_empty, _ = validate_and_authorize(empty)
     assert is_auth_empty is False
 
+def test_youtube_alias_path_redirects_safely():
+    intent = LumiIntent(intent="open_file", alias_path="YouTube", confidence=1.0)
+    assert intent.intent == IntentType.OPEN_URL
+    assert intent.query == "https://www.youtube.com"
+    assert intent.alias_path is None
+    is_auth, _ = validate_and_authorize(intent)
+    assert is_auth is True
+
 def test_core_apps_whitelist():
     for app in ["explorer", "notepad", "calculator", "taskmanager"]:
         intent = LumiIntent(intent=IntentType.OPEN_APP, target=app, confidence=1.0)

@@ -1,3 +1,4 @@
+import ctypes
 import glob
 import os
 import queue
@@ -26,14 +27,16 @@ class TextToSpeechEngine:
         self.rate = rate
         self._queue: queue.Queue[tuple[str, threading.Event | None]] = queue.Queue()
         self._stop_requested = threading.Event()
+        self._worker_ready = threading.Event()
         self._piper_voice = None
+        self.engine = None
         self.backend = "pyttsx3"
 
         self._init_piper(piper_model_path)
-        self._init_pyttsx3()
 
         self._worker = threading.Thread(target=self._speech_worker, daemon=True)
         self._worker.start()
+        self._worker_ready.wait(timeout=2.0)
 
     def _find_piper_model(self, explicit_path: str | None) -> str | None:
         if explicit_path and os.path.exists(explicit_path):
@@ -90,6 +93,13 @@ class TextToSpeechEngine:
                 print(f"[TTS Engine Error]: {e}")
 
     def _speech_worker(self):
+        try:
+            ctypes.windll.ole32.CoInitialize(None)
+        except Exception:
+            pass
+        if self.engine is None and self._piper_voice is None:
+            self._init_pyttsx3()
+        self._worker_ready.set()
         while True:
             text, done_event = self._queue.get()
             try:

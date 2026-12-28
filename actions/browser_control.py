@@ -1,25 +1,22 @@
 import ctypes
-from ctypes import wintypes
 import time
 import webbrowser
 import psutil
+import win32clipboard
+import win32con
+import win32gui
 
 
 user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
 
-SW_RESTORE = 9
 KEYEVENTF_KEYUP = 0x0002
 VK_CONTROL = 0x11
 VK_RETURN = 0x0D
 VK_ESCAPE = 0x1B
 VK_A = 0x41
-VK_C = 0x43
 VK_L = 0x4C
 VK_V = 0x56
 VK_OEM_2 = 0xBF  # '/' key (YouTube search bar shortcut)
-CF_UNICODETEXT = 13
-GMEM_MOVEABLE = 0x0002
 
 
 def _is_chrome_running() -> bool:
@@ -32,26 +29,20 @@ def _is_chrome_running() -> bool:
 
 def _find_chrome_window(prefer_youtube: bool = False) -> int | None:
     """
-    Finds a visible Chrome top-level window handle.
+    Finds a visible Chrome top-level window handle using win32gui.
     If prefer_youtube is True, prioritizes a window whose active tab title contains 'YouTube'.
     """
     matches: list[tuple[int, str]] = []
-    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
-    def callback(hwnd, _lparam):
-        if not user32.IsWindowVisible(hwnd):
+    def callback(hwnd, _extra):
+        if not win32gui.IsWindowVisible(hwnd):
             return True
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length == 0:
-            return True
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        title = buf.value
-        if "Google Chrome" in title or "Chrome" in title:
+        title = win32gui.GetWindowText(hwnd)
+        if title and ("Google Chrome" in title or "Chrome" in title):
             matches.append((hwnd, title))
         return True
 
-    user32.EnumWindows(enum_proc(callback), 0)
+    win32gui.EnumWindows(callback, None)
     if not matches:
         return None
 
@@ -64,68 +55,49 @@ def _find_chrome_window(prefer_youtube: bool = False) -> int | None:
 
 
 def _focus_window(hwnd: int) -> bool:
-    """Reliably brings a window to the foreground even when called from a background process."""
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, SW_RESTORE)
-
-    fg_hwnd = user32.GetForegroundWindow()
-    cur_tid = kernel32.GetCurrentThreadId()
-    fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
-
-    attached = False
-    if fg_tid and fg_tid != cur_tid:
-        attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
-
+    """Reliably brings a Chrome window to the foreground using win32gui."""
     try:
-        user32.BringWindowToTop(hwnd)
-        ok = bool(user32.SetForegroundWindow(hwnd))
-    finally:
-        if attached:
-            user32.AttachThreadInput(cur_tid, fg_tid, False)
-
-    time.sleep(0.15)
-    return ok
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        # Sending a dummy Alt key press unlocks SetForegroundWindow from background processes
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0)
+        win32gui.SetForegroundWindow(hwnd)
+        time.sleep(0.15)
+        return True
+    except Exception:
+        return False
 
 
 def _set_clipboard_text(text: str) -> bool:
-    """Copies Unicode text to the Windows clipboard using Win32 APIs."""
-    if not user32.OpenClipboard(None):
-        return False
-    try:
-        user32.EmptyClipboard()
-        data = text.encode("utf-16-le") + b"\x00\x00"
-        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not h_mem:
-            return False
-        ptr = kernel32.GlobalLock(h_mem)
-        if not ptr:
-            kernel32.GlobalFree(h_mem)
-            return False
-        ctypes.memmove(ptr, data, len(data))
-        kernel32.GlobalUnlock(h_mem)
-        user32.SetClipboardData(CF_UNICODETEXT, h_mem)
-        return True
-    finally:
-        user32.CloseClipboard()
+    """Copies Unicode text to the Windows clipboard safely using win32clipboard."""
+    for _ in range(3):
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
+                return True
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            time.sleep(0.05)
+    return False
 
 
 def _get_clipboard_text() -> str:
-    """Reads Unicode text from the Windows clipboard."""
-    if not user32.OpenClipboard(None):
-        return ""
+    """Reads Unicode text from the Windows clipboard safely using win32clipboard."""
     try:
-        h_data = user32.GetClipboardData(CF_UNICODETEXT)
-        if not h_data:
-            return ""
-        ptr = kernel32.GlobalLock(h_data)
-        if not ptr:
-            return ""
+        win32clipboard.OpenClipboard()
         try:
-            return ctypes.wstring_at(ptr)
+            if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                data = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+                return str(data) if data else ""
+            return ""
         finally:
-            kernel32.GlobalUnlock(h_data)
-    finally:
-        user32.CloseClipboard()
+            win32clipboard.CloseClipboard()
+    except Exception:
+        return ""
 
 
 def _send_combo(modifier_vk: int, key_vk: int):
@@ -156,9 +128,9 @@ def get_current_chrome_tab_url(prefer_youtube: bool = False) -> tuple[int | None
 
     _focus_window(hwnd)
     _send_combo(VK_CONTROL, VK_L)
-    time.sleep(0.08)
-    _send_combo(VK_CONTROL, VK_C)
-    time.sleep(0.08)
+    time.sleep(0.10)
+    _send_combo(VK_CONTROL, ord("C"))
+    time.sleep(0.10)
     return hwnd, _get_clipboard_text().strip()
 
 
@@ -188,7 +160,6 @@ def search_youtube_smart(query: str, fallback_url: str) -> str:
     - If already on youtube.com: focuses YouTube's search bar ('/'), types the query, and submits.
     - If on another Chrome tab: navigates that same tab to fallback_url.
     - If Chrome is not open: opens fallback_url via webbrowser.
-    Returns a short status describing what happened.
     """
     hwnd, current_url = get_current_chrome_tab_url(prefer_youtube=True)
     if not hwnd:
@@ -208,7 +179,6 @@ def search_youtube_smart(query: str, fallback_url: str) -> str:
             _send_key(VK_RETURN)
             return "youtube_search_bar"
 
-    # Not on YouTube yet -> navigate the existing Chrome tab (address bar already focused)
     if _set_clipboard_text(fallback_url):
         _send_combo(VK_CONTROL, VK_V)
         time.sleep(0.05)

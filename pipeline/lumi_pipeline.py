@@ -1,5 +1,6 @@
 import enum
 import os
+import re
 import subprocess
 import time
 from typing import Optional
@@ -19,7 +20,8 @@ from actions.tts_engine import TextToSpeechEngine
 # Whisper hallucination stoplist
 HALLUCINATION_STOPLIST = {
     "thank you", "thank you.", "thanks for watching", 
-    "thanks for watching.", "okay", "bye", "you're welcome.", "you're welcome"
+    "thanks for watching.", "okay", "bye", "you're welcome.", "you're welcome",
+    "alexa",
 }
 
 class PipelineState(enum.Enum):
@@ -108,7 +110,7 @@ class LumiPipeline:
 
             self._set_state(PipelineState.TRANSCRIBING)
             transcript = self.stt.transcribe(audio_data)
-            cleaned_text = transcript.strip().lower()
+            cleaned_text = re.sub(r"[^a-z0-9\s]", "", transcript.strip().lower()).strip()
 
             if not cleaned_text or len(cleaned_text) < 3 or cleaned_text in HALLUCINATION_STOPLIST:
                 print(f"[Pipeline] Ignored empty or hallucinated transcript: '{transcript}'")

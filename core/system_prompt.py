@@ -24,8 +24,8 @@ JSON: {"intent": "open_file", "alias_path": "Downloads", "confidence": 1.0, "req
 User: "create a folder called notes on desktop"
 JSON: {"intent": "create_folder", "target": "notes", "alias_path": "Desktop", "confidence": 1.0, "requires_confirmation": false}
 
-User: "Play Arijit Singh"
-JSON: {"intent": "search_youtube", "query": "Arijit Singh", "confidence": 1.0, "requires_confirmation": false}
+User: "Play Believer by Imagine Dragons"
+JSON: {"intent": "search_youtube", "query": "Believer Imagine Dragons", "confidence": 1.0, "requires_confirmation": false}
 
 User: "Play music"
 JSON: {"intent": "media_control", "media_action": "play_pause", "confidence": 1.0, "requires_confirmation": false}

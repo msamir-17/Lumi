@@ -87,13 +87,25 @@ class LumiIntent(BaseModel):
     def auto_redirect_youtube_app(cls, data: Any) -> Any:
         if isinstance(data, dict):
             intent = str(data.get('intent', '')).lower()
-            target = str(data.get('target', '')).lower()
-            query = str(data.get('query', '')).lower()
+            target = str(data.get('target', '') or '').lower()
+            alias_path = str(data.get('alias_path', '') or '').lower()
+            query = str(data.get('query', '') or '').lower()
 
-            # If search_file was mistakenly chosen for YouTube search
-            if intent in ('open_app', 'search_file') and ('youtube' in target or 'youtube' in query or not data.get('alias_path')):
-                if 'youtube' in target or 'youtube' in query:
+            # If YouTube was mistakenly placed in open_app / search_file / open_file alias_path
+            if intent in ('open_app', 'search_file', 'open_file') and (
+                'youtube' in target or 'youtube' in alias_path or 'youtube' in query
+            ):
+                data.pop('alias_path', None)
+                cleaned_query = (
+                    (data.get('query') or data.get('target') or '')
+                    .replace('youtube', '')
+                    .replace('YouTube', '')
+                    .strip()
+                )
+                if cleaned_query:
                     data['intent'] = 'search_youtube'
-                    if not data.get('query'):
-                        data['query'] = data.get('target', 'trending music').replace('youtube', '').strip()
+                    data['query'] = cleaned_query
+                else:
+                    data['intent'] = 'open_url'
+                    data['query'] = 'https://www.youtube.com'
         return data
