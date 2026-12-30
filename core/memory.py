@@ -65,7 +65,7 @@ class SessionMemory:
         """
         cleaned = re.sub(r"[?!.,]+$", "", user_text.strip().lower()).strip()
 
-        if cleaned in ("close it", "close that", "quit it", "exit it", "close the app") and self.last_app:
+        if cleaned in ("close", "close it", "close that", "close this", "quit it", "exit it", "close the app") and self.last_app:
             return LumiIntent(intent=IntentType.CLOSE_APP, target=self.last_app, confidence=1.0)
 
         if cleaned in ("open it", "open that", "open that folder", "show it"):

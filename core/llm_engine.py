@@ -12,8 +12,8 @@ from core.system_prompt import LUMI_SYSTEM_PROMPT
 from core.fast_path_router import fast_path_router
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
-# MODEL_NAME = "llama3.2:3b"
-MODEL_NAME = "llama3.2:1b"
+MODEL_NAME = "llama3.2:3b"
+# MODEL_NAME = "llama3.2:1b"
 
 
 def get_validated_intent(user_text: str, max_retries: int = 2, memory=None) -> LumiIntent:
@@ -34,15 +34,9 @@ def get_validated_intent(user_text: str, max_retries: int = 2, memory=None) -> L
         print(f"[Fast-Path Router] Matched deterministic intent: {fast_intent.intent.value}")
         return fast_intent
 
-    user_content = user_text
-    if memory is not None:
-        hint = memory.get_context_hint()
-        if hint:
-            user_content = f"{user_text}\n[Context: {hint}]"
-
     messages = [
         {"role": "system", "content": LUMI_SYSTEM_PROMPT},
-        {"role": "user", "content": user_content}
+        {"role": "user", "content": user_text}
     ]
 
     for attempt in range(max_retries):

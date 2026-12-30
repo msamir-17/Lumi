@@ -23,6 +23,13 @@ HALLUCINATION_STOPLIST = {
     "thanks for watching.", "okay", "bye", "you're welcome.", "you're welcome",
     "alexa",
 }
+HALLUCINATION_SUBSTRINGS = (
+    "this is the end of the video",
+    "thanks for watching",
+    "bye, everyone",
+    "bye everyone",
+    "we can hear the dialogue",
+)
 
 class PipelineState(enum.Enum):
     IDLE = "IDLE"
@@ -112,7 +119,12 @@ class LumiPipeline:
             transcript = self.stt.transcribe(audio_data)
             cleaned_text = re.sub(r"[^a-z0-9\s]", "", transcript.strip().lower()).strip()
 
-            if not cleaned_text or len(cleaned_text) < 3 or cleaned_text in HALLUCINATION_STOPLIST:
+            if (
+                not cleaned_text
+                or len(cleaned_text) < 3
+                or cleaned_text in HALLUCINATION_STOPLIST
+                or any(phrase in transcript.lower() for phrase in HALLUCINATION_SUBSTRINGS)
+            ):
                 print(f"[Pipeline] Ignored empty or hallucinated transcript: '{transcript}'")
                 if attempt < max_attempts:
                     self.tts.speak("I didn't catch that. Please say it again.")
