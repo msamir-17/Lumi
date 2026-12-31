@@ -1,4 +1,5 @@
 import time
+from typing import Optional
 import numpy as np
 from faster_whisper import WhisperModel
 
@@ -6,8 +7,16 @@ class SpeechToTextEngine:
     """
     Wrapper around Faster-Whisper using CPU int8 quantization and Silero VAD filtering.
     """
-    def __init__(self, model_size: str = "small", compute_type: str = "int8"):
+    def __init__(
+        self,
+        model_size: str = "small",
+        compute_type: str = "int8",
+        language: Optional[str] = None,
+    ):
         print(f"[STT Engine] Loading Faster-Whisper model ('{model_size}', compute_type='{compute_type}')...")
+        self.language = language
+        self.last_detected_language: Optional[str] = None
+        self.last_language_probability: Optional[float] = None
         try:
             self.model = WhisperModel(
                 model_size,
@@ -33,16 +42,19 @@ class SpeechToTextEngine:
         segments, info = self.model.transcribe(
             audio_data,
             beam_size=1,
-            language="en",
+            language=self.language,
             temperature=0.0,                      # Pure deterministic greedy decoding
             compression_ratio_threshold=2.4,      # Drops hallucinated repetitive loops
             log_prob_threshold=-1.0,              # Drops low acoustic confidence tokens
-            initial_prompt="music, coding, DSA, Python, JAVA, CodewithHarry, YouTube, VS Code, Chrome, songs, files, folders",
+            initial_prompt=None,
             vad_filter=True,
             vad_parameters=dict(min_silence_duration_ms=500),
             no_speech_threshold=0.6,
             condition_on_previous_text=False,
         )
+
+        self.last_detected_language = getattr(info, "language", None)
+        self.last_language_probability = getattr(info, "language_probability", None)
 
         segments = list(segments)
         if not segments:
