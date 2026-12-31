@@ -9,7 +9,11 @@ import psutil
 
 from config.lumi_config import WHITELISTED_APPS
 from core.lumi_schema import LumiIntent
-from security.sacl import resolve_and_verify_path, bounded_file_search
+from security.sacl import (
+    resolve_and_verify_path,
+    resolve_and_verify_folder,
+    bounded_file_search,
+)
 from security.audit_log import append_audit_entry
 from actions.media_control import send_media_key
 from actions.youtube_helper import build_youtube_url
@@ -127,13 +131,18 @@ def _handle_search_file(intent: LumiIntent, raw_dict: dict) -> str:
 
 
 def _handle_open_file(intent: LumiIntent, raw_dict: dict) -> str:
-    alias = intent.alias_path or "Downloads"
-    target_dir = resolve_and_verify_path(alias)
+    if not intent.alias_path:
+        msg = "Blocked: open_file requires a valid folder alias."
+        append_audit_entry(raw_dict, False, "blocked", msg)
+        return msg
+    target_dir = resolve_and_verify_path(intent.alias_path)
     if target_dir:
         msg = _execute_open_folder(target_dir)
         append_audit_entry(raw_dict, True, "executed", msg)
         return msg
-    return f"Could not open {alias}."
+    msg = f"Could not open {intent.alias_path}."
+    append_audit_entry(raw_dict, False, "blocked", msg)
+    return msg
 
 
 def _handle_create_file(intent: LumiIntent, raw_dict: dict) -> str:
@@ -148,16 +157,28 @@ def _handle_create_file(intent: LumiIntent, raw_dict: dict) -> str:
 
 
 def _handle_create_folder(intent: LumiIntent, raw_dict: dict) -> str:
-    folder_alias = intent.alias_path or "Desktop"
-    folder_name = intent.target or "New_Folder"
-    parent_dir = resolve_and_verify_path(folder_alias)
-    if parent_dir:
-        new_folder_path = os.path.join(parent_dir, folder_name)
-        os.makedirs(new_folder_path, exist_ok=True)
-        msg = f"Created folder {folder_name} in {folder_alias}."
+    if not intent.alias_path or not intent.target:
+        msg = "Blocked: create_folder requires both a folder name and an allowed location."
+        append_audit_entry(raw_dict, False, "blocked", msg)
+        return msg
+
+    # Independent revalidation right before creation reduces TOCTOU windows,
+    # though OS-level NTFS junction/symlink races cannot be completely eliminated.
+    target_dir = resolve_and_verify_folder(intent.alias_path, intent.target)
+    if not target_dir:
+        msg = "Blocked: Folder name or location failed security verification."
+        append_audit_entry(raw_dict, False, "blocked", msg)
+        return msg
+
+    if os.path.lexists(target_dir):
+        msg = f"Folder {intent.target.strip()} already exists in {intent.alias_path}."
         append_audit_entry(raw_dict, True, "executed", msg)
         return msg
-    return "Failed to resolve folder path."
+
+    os.makedirs(target_dir, exist_ok=False)
+    msg = f"Created folder {intent.target.strip()} in {intent.alias_path}."
+    append_audit_entry(raw_dict, True, "executed", msg)
+    return msg
 
 
 def _handle_search_youtube(intent: LumiIntent, raw_dict: dict) -> str:

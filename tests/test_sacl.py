@@ -32,7 +32,7 @@ def test_invalid_path_alias_blocked():
     intent = LumiIntent(intent=IntentType.OPEN_FILE, target="test.txt", alias_path="SecretFolder", confidence=1.0)
     is_auth, status = validate_and_authorize(intent)
     assert is_auth is False
-    assert "invalid or unverified" in status
+    assert "valid whitelisted alias_path" in status and "SecretFolder" in status
 
 def test_create_file_valid():
     intent = LumiIntent(intent=IntentType.CREATE_FILE, filename="notes.txt", alias_path="Desktop", confidence=0.95)
@@ -115,3 +115,99 @@ def test_search_file_valid():
     is_auth, status = validate_and_authorize(intent)
     assert is_auth is True
     assert status == "authorized"
+
+
+def test_create_folder_valid_names():
+    for folder_name in ["Reports", "My Project"]:
+        intent = LumiIntent(intent=IntentType.CREATE_FOLDER, target=folder_name, alias_path="Desktop", confidence=1.0)
+        is_auth, status = validate_and_authorize(intent)
+        assert is_auth is True
+        assert status == "requires_confirmation"
+
+
+@pytest.mark.parametrize(
+    "bad_target",
+    [
+        "",
+        "   ",
+        ".",
+        "..",
+        "../Reports",
+        "..\\Reports",
+        "../../Example",
+        "..\\..\\Example",
+        "C:\\Temp\\Evil",
+        "D:\\Outside",
+        "C:relative",
+        "\\\\server\\share\\folder",
+        "CON",
+        "nul",
+    ],
+)
+def test_create_folder_traversal_and_unsafe_targets_blocked(bad_target):
+    intent = LumiIntent(intent=IntentType.CREATE_FOLDER, target=bad_target, alias_path="Desktop", confidence=1.0)
+    is_auth, _ = validate_and_authorize(intent)
+    assert is_auth is False
+
+
+def test_create_folder_missing_or_unknown_alias_blocked():
+    missing_alias = LumiIntent(intent=IntentType.CREATE_FOLDER, target="Reports", alias_path=None, confidence=1.0)
+    assert validate_and_authorize(missing_alias)[0] is False
+
+    unknown_alias = LumiIntent(intent=IntentType.CREATE_FOLDER, target="Reports", alias_path="SecretRoot", confidence=1.0)
+    assert validate_and_authorize(unknown_alias)[0] is False
+
+    missing_target = LumiIntent(intent=IntentType.CREATE_FOLDER, target=None, alias_path="Desktop", confidence=1.0)
+    assert validate_and_authorize(missing_target)[0] is False
+
+
+def test_open_file_required_alias_validation():
+    valid = LumiIntent(intent=IntentType.OPEN_FILE, alias_path="Downloads", confidence=1.0)
+    is_auth, status = validate_and_authorize(valid)
+    assert is_auth is True
+    assert status == "authorized"
+
+    missing = LumiIntent(intent=IntentType.OPEN_FILE, alias_path=None, confidence=1.0)
+    assert validate_and_authorize(missing)[0] is False
+
+    unknown = LumiIntent(intent=IntentType.OPEN_FILE, alias_path="SecretRoot", confidence=1.0)
+    assert validate_and_authorize(unknown)[0] is False
+
+
+def test_create_folder_executor_independent_revalidation(tmp_path, monkeypatch):
+    from actions.os_executor import execute_intent
+    import security.sacl as sacl_mod
+
+    allowed_root = tmp_path / "Desktop"
+    allowed_root.mkdir()
+    monkeypatch.setitem(sacl_mod.WHITELISTED_PATH_ALIASES, "Desktop", str(allowed_root))
+
+    # Even if execute_intent is called directly without SACL, traversal must be blocked
+    evil_intent = LumiIntent(intent=IntentType.CREATE_FOLDER, target="../../EvilDir", alias_path="Desktop", confidence=1.0)
+    result = execute_intent(evil_intent)
+    assert "Blocked" in result
+    assert not (tmp_path.parent / "EvilDir").exists()
+
+    # Valid folder creates strictly inside allowed_root
+    good_intent = LumiIntent(intent=IntentType.CREATE_FOLDER, target="My Project", alias_path="Desktop", confidence=1.0)
+    ok_result = execute_intent(good_intent)
+    assert "Created folder My Project" in ok_result
+    assert (allowed_root / "My Project").is_dir()
+
+
+def test_create_folder_symlink_escape_rejected(tmp_path, monkeypatch):
+    import os
+    import security.sacl as sacl_mod
+
+    allowed_root = tmp_path / "Desktop"
+    outside_dir = tmp_path / "Outside"
+    allowed_root.mkdir()
+    outside_dir.mkdir()
+    escape_link = allowed_root / "EscapeLink"
+    try:
+        os.symlink(str(outside_dir), str(escape_link), target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this Windows host")
+
+    monkeypatch.setitem(sacl_mod.WHITELISTED_PATH_ALIASES, "Desktop", str(allowed_root))
+    assert sacl_mod.resolve_and_verify_folder("Desktop", "EscapeLink") is None

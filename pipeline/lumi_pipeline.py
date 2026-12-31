@@ -31,6 +31,29 @@ HALLUCINATION_SUBSTRINGS = (
     "we can hear the dialogue",
 )
 
+_NEGATIVE_CONFIRM_RE = re.compile(
+    r"\b(?:no|not|nope|nah|nahi|nahin|na|mat|mat karo|cancel|stop|abort|dont|don t|do not|never|ruk|ruko|ruk jao|band|but|wait)\b"
+)
+_AFFIRMATIVE_CONFIRM_RE = re.compile(
+    r"\b(?:yes|yeah|yep|yup|sure|confirm|confirmed|do it|yes do it|okay do it|go ahead|proceed|ok|okay|haan|han|hanji|haan karo|kar do|kardo|theek hai|thik hai|bilkul)\b"
+)
+
+
+def is_confirmation_affirmative(reply_text: str) -> bool:
+    """
+    Conservative confirmation parser:
+    - Normalizes punctuation and whitespace.
+    - Rejects immediately if any negative/contradictory English or Hinglish phrase is present.
+    - Accepts only clear word-boundary affirmative phrases; fails closed on ambiguity.
+    """
+    normalized = re.sub(r"[^\w\s]", " ", (reply_text or "").lower())
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    if not normalized:
+        return False
+    if _NEGATIVE_CONFIRM_RE.search(normalized):
+        return False
+    return bool(_AFFIRMATIVE_CONFIRM_RE.search(normalized))
+
 class PipelineState(enum.Enum):
     IDLE = "IDLE"
     WAKE_DETECTED = "WAKE_DETECTED"
@@ -196,10 +219,9 @@ class LumiPipeline:
                     time.sleep(0.3)
 
                     reply_audio = capture_speech_vad(silence_duration_ms=800, max_timeout_s=5.0)
-                    reply_text = self.stt.transcribe(reply_audio).lower()
+                    reply_text = self.stt.transcribe(reply_audio)
 
-                    affirmative_keywords = ["yes", "yeah", "sure", "confirm", "do it", "haan", "okay"]
-                    confirmed = any(word in reply_text for word in affirmative_keywords)
+                    confirmed = is_confirmation_affirmative(reply_text)
 
                     if not confirmed:
                         self.tts.speak("Okay, cancelled.")

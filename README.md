@@ -10,10 +10,11 @@ LUMI is a **100% local, privacy-first Windows voice assistant** that runs offlin
   - **Wake Word Detection**: Uses `openwakeword` (`alexa` model) to stay idle until triggered.
   - **Voice Activity Detection (VAD)**: Automatically captures your spoken command and stops when you finish speaking.
   - **Local Speech-to-Text**: Uses `faster-whisper` (`small`, `int8` on CPU) with Silero VAD filtering.
-  - **Offline Text-to-Speech**: Uses Windows native SAPI5 (`pyttsx3`) for spoken feedback.
+  - **Offline Text-to-Speech**: Hybrid **Piper** neural TTS (when local `.onnx` voice model is present) with automatic Windows SAPI5 (`pyttsx3`) fallback and background speech queue.
 - **Hybrid Intent Routing (Fast-Path + Local LLM)**:
   - **Deterministic Fast-Path (`core/fast_path_router.py`)**: Instantly handles common commands (app open/close, file searches, YouTube/web searches, media keys) without waiting on an LLM.
-  - **Local LLM Fallback (`core/llm_engine.py`)**: Uses Ollama (`llama3.2:1b`) with strict Pydantic schema validation (`LumiIntent`) for natural-language commands.
+  - **Session Memory & Context (`core/memory.py`)**: SQLite-backed history & preferences with deterministic follow-up resolution (*"close it"*, *"open that folder"*).
+  - **Local LLM Fallback (`core/llm_engine.py`)**: Uses Ollama (`llama3.2:3b`) with strict Pydantic schema validation (`LumiIntent`) for natural-language commands and offline Q&A (`general_answer`).
   - **Auto-Start Ollama**: Automatically launches Ollama in the background on startup if it isn't already running.
 - **Smart Browser & Media Control**:
   - Reuses your existing Chrome window/tab (`actions/browser_control.py`) instead of spawning duplicate windows.
@@ -34,7 +35,7 @@ flowchart LR
     B --> C["Faster-Whisper STT"]
     C --> D{"Fast-Path Match?"}
     D -- Yes --> F["SACL Security Firewall"]
-    D -- No --> E["Ollama (llama3.2:1b) + Pydantic"]
+    D -- No --> E["Ollama (llama3.2:3b) + Pydantic"]
     E --> F
     F -- Blocked --> G["Reject & Audit Log"]
     F -- Needs Confirmation --> H["Voice Yes/No Prompt"]
@@ -65,6 +66,8 @@ flowchart LR
 | **Media Keys** | `media_control` | *"Pause music"*, *"Next track"*, *"Volume up"*, *"Mute"* |
 | **File Search & Open** | `search_file`, `open_file` | *"Find resume.pdf in Downloads"*, *"Open notes.txt in Desktop"* |
 | **File & Folder Creation** | `create_file`, `create_folder` | *"Create test.py in ProjectFolder"* *(asks for voice confirmation)* |
+| **Q&A & Writing** | `general_answer`, `write_text` | *"What is the capital of France?"*, *"Write a short leave note"* |
+| **System Info** | `system_info` | *"What's the time?"*, *"Check battery"*, *"Check RAM usage"* |
 
 ---
 
@@ -72,7 +75,7 @@ flowchart LR
 
 LUMI never executes raw LLM output directly. All intents are checked by the **System Access Control Layer (`security/sacl.py`)** using rules defined in `config/lumi_config.py`:
 
-- **Whitelisted Apps Only**: Only explicitly configured executables (`chrome`, `vscode`, `explorer`, `notepad`, `calculator`, `taskmanager`) can be opened or closed.
+- **Whitelisted Apps Only**: Only explicitly configured executables (`chrome`, `vscode`, `word`, `explorer`, `notepad`, `calculator`, `taskmanager`) can be opened or closed.
 - **Named Path Aliases (No Raw Paths)**: File operations are restricted to four safe aliases—`Desktop`, `Downloads`, `ProjectFolder` (`~/Projects`), and `Documents`—with `os.path.commonpath` traversal protection.
 - **Allowed File Extensions**: Only safe text/code extensions (`.py`, `.txt`, `.html`, `.md`, `.json`, `.css`, `.js`) can be created. Executables/scripts (`.exe`, `.bat`, `.ps1`, `.dll`, `.lnk`) are blocked.
 - **Voice Confirmation**: `create_file`, `create_folder`, and `ui_action` always require a spoken `"Yes"` before execution.
@@ -88,8 +91,8 @@ LUMI/
 ├── actions/
 │   ├── browser_control.py   # Reuses existing Chrome windows/tabs via Win32 API
 │   ├── media_control.py     # Sends Windows virtual media key events
-│   ├── os_executor.py       # Executes validated intents (apps, files, web, media)
-│   ├── tts_engine.py        # Offline TTS via pyttsx3 (Windows SAPI5)
+│   ├── os_executor.py       # ACTION_REGISTRY dispatcher (apps, files, web, media, system info, text)
+│   ├── tts_engine.py        # Hybrid Piper + pyttsx3 offline TTS with speech queue
 │   └── youtube_helper.py    # Direct YouTube video / search URL builder
 ├── audio/
 │   ├── stt_engine.py        # Faster-Whisper CPU int8 transcription
@@ -101,6 +104,7 @@ LUMI/
 │   ├── fast_path_router.py  # Deterministic regex/rule pre-LLM router
 │   ├── llm_engine.py        # Ollama client with Pydantic retry/validation
 │   ├── lumi_schema.py       # IntentType enum & LumiIntent Pydantic model
+│   ├── memory.py            # SQLite SessionMemory & follow-up resolver
 │   └── system_prompt.py     # System prompt for local LLM intent extraction
 ├── pipeline/
 │   └── lumi_pipeline.py     # End-to-end voice state machine
@@ -116,8 +120,10 @@ LUMI/
 │   └── bench_llm.py         # LLM latency benchmark script
 └── tests/
     ├── test_fast_path_router.py
+    ├── test_memory.py
     ├── test_sacl.py
-    └── test_schema.py
+    ├── test_schema.py
+    └── test_tts_engine.py
 ```
 
 ---
@@ -127,9 +133,9 @@ LUMI/
 ### 1. System Requirements
 - **OS**: Windows 10 / 11
 - **Python**: 3.12+
-- **Ollama**: Installed locally with the `llama3.2:1b` model pulled:
+- **Ollama**: Installed locally with the `llama3.2:3b` model pulled:
   ```powershell
-  ollama pull llama3.2:1b
+  ollama pull llama3.2:3b
   ```
 
 ### 2. Install Python Dependencies
@@ -138,7 +144,7 @@ Create and activate a virtual environment, then install the required packages:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install faster-whisper openwakeword sounddevice numpy pydantic requests pyttsx3 psutil pystray pillow pytest
+pip install faster-whisper openwakeword sounddevice numpy pydantic requests pyttsx3 psutil pystray pillow pywin32 pytest
 ```
 
 ---
