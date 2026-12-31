@@ -144,7 +144,7 @@ Create and activate a virtual environment, then install the required packages:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install faster-whisper openwakeword sounddevice numpy pydantic requests pyttsx3 psutil pystray pillow pywin32 pytest
+pip install faster-whisper openwakeword sounddevice numpy pydantic requests pyttsx3 psutil pystray pillow pywin32 uiautomation pytest
 ```
 
 ---
