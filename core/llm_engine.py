@@ -16,7 +16,33 @@ MODEL_NAME = "llama3.2:3b"
 # MODEL_NAME = "llama3.2:1b"
 
 
-def get_validated_intent(user_text: str, max_retries: int = 2, memory=None) -> LumiIntent:
+def _format_untrusted_screen_context(screen_context) -> str:
+    """Formats bounded, untrusted screen metadata for the LLM prompt."""
+    if screen_context is None:
+        return ""
+    data = screen_context.model_dump() if hasattr(screen_context, "model_dump") else (
+        screen_context if isinstance(screen_context, dict) else {}
+    )
+    if not data:
+        return ""
+    parts = [f"app={data.get('app_name', 'unknown')}"]
+    if data.get("window_title"):
+        parts.append(f"title={str(data['window_title'])[:120]}")
+    if data.get("active_url"):
+        parts.append(f"url={str(data['active_url'])[:180]}")
+    if data.get("page_type") and data.get("page_type") != "unknown":
+        parts.append(f"page_type={data['page_type']}")
+    if data.get("active_dialog"):
+        parts.append(f"dialog={str(data['active_dialog'])[:80]}")
+    return "[UNTRUSTED_SCREEN_CONTEXT: " + " | ".join(parts) + "]"
+
+
+def get_validated_intent(
+    user_text: str,
+    max_retries: int = 2,
+    memory=None,
+    screen_context=None,
+) -> LumiIntent:
     """
     Sends user text to Llama, validates output with LumiIntent schema.
     If validation fails, re-prompts once with the error message.
@@ -34,9 +60,12 @@ def get_validated_intent(user_text: str, max_retries: int = 2, memory=None) -> L
         print(f"[Fast-Path Router] Matched deterministic intent: {fast_intent.intent.value}")
         return fast_intent
 
+    ctx_block = _format_untrusted_screen_context(screen_context)
+    user_content = f"{user_text}\n{ctx_block}" if ctx_block else user_text
+
     messages = [
         {"role": "system", "content": LUMI_SYSTEM_PROMPT},
-        {"role": "user", "content": user_text}
+        {"role": "user", "content": user_content}
     ]
 
     for attempt in range(max_retries):

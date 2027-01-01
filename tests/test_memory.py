@@ -51,3 +51,30 @@ def test_session_memory_sqlite_persistence_and_preferences(tmp_path):
     with sqlite3.connect(db_file) as conn:
         count_after = conn.execute("SELECT COUNT(*) FROM interactions").fetchone()[0]
     assert count_after == 0
+
+
+def test_session_memory_stores_sanitized_screen_context_only(tmp_path):
+    from perception.screen_context import ScreenContext
+
+    mem = SessionMemory(db_path=str(tmp_path / "mem.db"))
+    ctx = ScreenContext(
+        app_name="chrome",
+        window_title="X" * 500,
+        active_url="https://example.com/" + ("a" * 600),
+        active_tab_title="Tab Title",
+        page_type="other",
+        visible_controls=["Password", "SecretValue"],
+        selected_items=["file1.txt"],
+    )
+    mem.update_screen_context(ctx)
+    stored = mem.get_screen_context()
+
+    assert stored is not None
+    assert stored["app_name"] == "chrome"
+    assert len(stored["window_title"]) <= 256
+    assert len(stored["active_url"]) <= 512
+    assert "visible_controls" not in stored
+    assert "selected_items" not in stored
+
+    mem.clear_history()
+    assert mem.get_screen_context() is None

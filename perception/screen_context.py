@@ -32,6 +32,9 @@ class ScreenContext(BaseModel):
     focused_control: Optional[str] = None
     active_dialog: Optional[str] = None
     active_url: Optional[str] = None
+    active_tab_title: Optional[str] = None
+    page_type: str = "unknown"
+    chrome_tabs: list[dict[str, str]] = Field(default_factory=list)
     selected_items: list[str] = Field(default_factory=list)
     visible_controls: list[str] = Field(default_factory=list)
     captured_at: str = Field(
@@ -39,7 +42,7 @@ class ScreenContext(BaseModel):
     )
     source: str = "win32"
 
-    @field_validator("process_name", "focused_control", "active_dialog", mode="before")
+    @field_validator("process_name", "focused_control", "active_dialog", "active_tab_title", mode="before")
     @classmethod
     def _bound_optional_text(cls, v: Optional[str]) -> Optional[str]:
         cleaned = _sanitize_text(v, MAX_TEXT_LEN)
@@ -55,6 +58,25 @@ class ScreenContext(BaseModel):
     def _bound_url(cls, v: Optional[str]) -> Optional[str]:
         cleaned = _sanitize_text(v, MAX_URL_LEN)
         return cleaned if cleaned else None
+
+    @field_validator("chrome_tabs", mode="before")
+    @classmethod
+    def _bound_chrome_tabs(cls, v: Optional[list[dict[str, str]]]) -> list[dict[str, str]]:
+        if not v or not isinstance(v, list):
+            return []
+        bounded: list[dict[str, str]] = []
+        for tab in v:
+            if not isinstance(tab, dict):
+                continue
+            bounded.append({
+                "title": _sanitize_text(tab.get("title", ""), MAX_TEXT_LEN) or "",
+                "url": _sanitize_text(tab.get("url", ""), MAX_URL_LEN) or "",
+                "target_type": _sanitize_text(tab.get("target_type", "page"), 32) or "page",
+                "page_type": _sanitize_text(tab.get("page_type", "unknown"), 32) or "unknown",
+            })
+            if len(bounded) >= MAX_LIST_ITEMS:
+                break
+        return bounded
 
     @field_validator("selected_items", "visible_controls", mode="before")
     @classmethod

@@ -21,10 +21,16 @@ class UIAObserver:
         max_depth: int = 4,
         max_nodes: int = 80,
         timeout_s: float = 0.25,
+        chrome_max_depth: int = 10,
+        chrome_max_nodes: int = 200,
+        chrome_timeout_s: float = 0.60,
     ):
         self.max_depth = max_depth
         self.max_nodes = max_nodes
         self.timeout_s = timeout_s
+        self.chrome_max_depth = chrome_max_depth
+        self.chrome_max_nodes = chrome_max_nodes
+        self.chrome_timeout_s = chrome_timeout_s
 
     @staticmethod
     def _is_password_control(ctrl: Any) -> bool:
@@ -52,7 +58,10 @@ class UIAObserver:
         if auto is None or not hwnd:
             return {}
 
-        deadline = time.monotonic() + self.timeout_s
+        depth_limit = self.chrome_max_depth if app_name == "chrome" else self.max_depth
+        node_limit = self.chrome_max_nodes if app_name == "chrome" else self.max_nodes
+        timeout_limit = self.chrome_timeout_s if app_name == "chrome" else self.timeout_s
+        deadline = time.monotonic() + timeout_limit
         result: dict[str, Any] = {
             "focused_control": None,
             "active_dialog": None,
@@ -80,7 +89,7 @@ class UIAObserver:
             visited = 0
             stack: list[tuple[Any, int]] = [(root, 0)]
 
-            while stack and visited < self.max_nodes and time.monotonic() < deadline:
+            while stack and visited < node_limit and time.monotonic() < deadline:
                 ctrl, depth = stack.pop(0)
                 if self._is_password_control(ctrl):
                     continue
@@ -120,10 +129,12 @@ class UIAObserver:
                     result["selected_items"].append(name)
 
                 # Collect relevant visible interactive controls (buttons, tabs, menu items)
-                if ctrl_type in ("ButtonControl", "TabItemControl", "MenuItemControl") and name:
+                if app_name == "chrome" and ctrl_type == "TabItemControl" and name:
+                    result["visible_controls"].append(f"Tab: {name}")
+                elif ctrl_type in ("ButtonControl", "TabItemControl", "MenuItemControl") and name:
                     result["visible_controls"].append(name)
 
-                if depth < self.max_depth:
+                if depth < depth_limit:
                     try:
                         children = ctrl.GetChildren() or []
                         for child in children:

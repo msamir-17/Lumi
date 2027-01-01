@@ -13,6 +13,8 @@ from audio.stt_engine import SpeechToTextEngine
 from core.llm_engine import get_validated_intent
 from core.lumi_schema import LumiIntent, IntentType
 from core.memory import SessionMemory
+from perception.chrome_observer import ChromeObserver
+from perception.window_observer import WindowObserver
 from security.sacl import validate_and_authorize
 from actions.os_executor import execute_intent
 from actions.tts_engine import TextToSpeechEngine
@@ -66,13 +68,20 @@ class PipelineState(enum.Enum):
     SPEAKING = "SPEAKING"
 
 class LumiPipeline:
-    def __init__(self, on_state_change=None):
+    def __init__(
+        self,
+        on_state_change=None,
+        window_observer: Optional[WindowObserver] = None,
+        chrome_observer: Optional[ChromeObserver] = None,
+    ):
         self.state = PipelineState.IDLE
         self.on_state_change = on_state_change
         self.listening_enabled = threading.Event()
         self.listening_enabled.set()  # Listening enabled by default on start
         self._ensure_ollama_running()
         self.memory = SessionMemory()
+        self.window_observer = window_observer if window_observer is not None else WindowObserver()
+        self.chrome_observer = chrome_observer if chrome_observer is not None else ChromeObserver()
         self.wake_listener = WakeWordListener(model_name="alexa", threshold=0.5)
         self.stt = SpeechToTextEngine(model_size="small", compute_type="int8")
         self.tts = TextToSpeechEngine()
@@ -191,10 +200,24 @@ class LumiPipeline:
                 if not transcript:
                     continue
 
+                # On-demand read-only screen observation (only after valid transcript)
+                screen_context = None
+                try:
+                    screen_context = self.window_observer.observe()
+                    if screen_context and screen_context.app_name == "chrome":
+                        screen_context = self.chrome_observer.observe(screen_context)
+                    self.memory.update_screen_context(screen_context)
+                except Exception as obs_err:
+                    print(f"[Perception Warning]: {obs_err}")
+
                 # State 5: THINKING
                 self._set_state(PipelineState.THINKING)
                 print(f"[Pipeline State] THINKING — Processing transcript: '{transcript}'")
-                intent = get_validated_intent(transcript, memory=self.memory)
+                intent = get_validated_intent(
+                    transcript,
+                    memory=self.memory,
+                    screen_context=screen_context,
+                )
 
                 # Defense Layer: LLM Confidence Gate
                 if intent.confidence < 0.6:
